@@ -1,0 +1,141 @@
+= Phase 1 – The as-is setup
+:toc:
+:icons: font
+
+This phase rebuilds a common real-world setup on purpose, so the later phases
+have something concrete to fix.
+
+== What it looks like
+
+[source]
+----
+                Grafana (one Main Org, local login)
+   ┌────────────┬───────────────┬──────────────┐
+   │ Internal   │ DNN           │ NST          │   folders
+   │ Admin,     │ team-dnn      │ team-nst     │
+   │ Editor     │ (Viewers)     │ (Viewers)    │
+   └─────┬──────┴──────┬────────┴──────┬───────┘
+         └─────────────┼───────────────┘
+                       ▼
+           datasource pg-main  (user: grafana_reader)
+                       ▼
+       Postgres: one DB, same tables for every customer
+----
+
+[cols="1,1,3"]
+|===
+| User | Role | Sees
+
+| `admin` | Admin | everything, including *Connections > Data sources*
+| `ops-editor` | Editor | Internal, DNN and NST folders; can edit and use Explore
+| `DNN-34-0012`, `DNN-06-0003` | Viewer, team-dnn | only the DNN folder
+| `NST-35-0004`, `NST-01-0002` | Viewer, team-nst | only the NST folder
+|===
+
+Demo password for every user except `admin`: `demo1234` (see `.env.example`).
+
+== Step 1 – Start the stack
+
+[source,bash]
+----
+docker compose up -d
+docker compose logs postgres | grep -E 'running /docker-entrypoint|ready to accept'
+----
+
+You should see the four init files run (`01-schema.sql` … `04-grafana-reader.sh`)
+and then `database system is ready to accept connections`.
+
+Check the data:
+
+[source,bash]
+----
+docker compose exec postgres psql -U postgres -d reporting -c \
+  "SELECT customer_code, count(DISTINCT dealer_code) AS dealers, count(*) AS deliveries
+     FROM delivery GROUP BY 1;"
+----
+
+Expect about 147 dealers and about 13 500 deliveries per customer.
+
+*What it means:* both customers' rows sit in the same `delivery` table.
+The only thing that separates them is the `customer_code` column.
+
+== Step 2 – Users, teams, folder permissions
+
+[source,bash]
+----
+./scripts/bootstrap-as-is.sh
+----
+
+Every line starting with `+` is something created, and `=` means it already
+existed. Running the script again changes nothing.
+
+*Why a script?* Grafana's provisioning files can create datasources, folders
+and dashboards, but not users, teams or folder permissions. Those need the HTTP API.
+
+== Step 3 – Look around as each user
+
+Open http://localhost:3300 and log in as each user from the table.
+
+* As `DNN-34-0012`: only the *DNN* folder, no *Explore* in the menu, no
+  *Connections* page. The dashboard shows only this dealer's numbers.
+* As `NST-35-0004`: only the *NST* folder.
+* As `admin`: the *Internal – Customer overview* dashboard shows both customers.
+
+Take a screenshot of the separate Grafana login page. That is the
+"log in a second time" problem Phase 2 removes.
+
+*What it means:* by the UI alone, this looks properly locked down.
+
+== Step 4 – The leak
+
+[source,bash]
+----
+./scripts/leak-demo.sh
+----
+
+Expected output (numbers will differ):
+
+[source]
+----
+Logged in as : DNN-34-0012 (Grafana Viewer)
+Datasource   : pg-main
+SQL          : SELECT customer_code, count(*) AS deliveries, sum(amount_try) ...
+
+customer_code   deliveries   revenue
+DNN             13489        51980096
+NST             13521        62882935
+----
+
+*What it means:* a DNN dealer just read NST's revenue. Three things made it possible:
+
+. Dashboards don't run SQL on the server. The browser sends the SQL to
+  `/api/ds/query`, and Grafana runs whatever it receives for any user who may
+  query that datasource. In open-source Grafana that is every member of the org,
+  Viewers included.
+. The dealer filter (`${__user.login}`) is filled in by the browser, so the
+  dealer can simply leave it out.
+. The datasource logs in as `grafana_reader`, which can read every row.
+
+Try it as a dealer of the *same* customer, too:
+
+[source,bash]
+----
+./scripts/leak-demo.sh DNN-34-0012 \
+  "SELECT dealer_code, sum(amount_try) FROM delivery WHERE dealer_code = 'DNN-06-0003' GROUP BY 1"
+----
+
+== Step 5 – See the same thing in the browser
+
+No script needed. Log in as `DNN-34-0012`, open the dealer dashboard, press
+*F12 → Network*, filter on `ds/query` and open a request. The payload has
+`"datasource": {"uid": "pg-main"}` and the full `rawSql`. *Copy as cURL*,
+change the SQL, and send it again.
+
+== Takeaways
+
+* The Viewer role hides screens. It does not limit data.
+* Folder permissions decide which dashboards you can *open*, not which rows you can *query*.
+* A filter in a dashboard is a convenience. The real boundary has to be below
+  Grafana, in the credentials the datasource uses.
+
+Phase 2 adds SSO. Phase 3 moves the boundary into Postgres.

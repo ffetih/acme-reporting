@@ -1,0 +1,28 @@
+# One provider per folder, so each folder gets a fixed uid that
+# scripts/bootstrap-as-is.sh can attach permissions to.
+apiVersion: 1
+
+providers:
+  - name: internal
+    folder: Internal
+    folderUid: internal
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards/internal
+
+  - name: dnn
+    folder: DNN
+    folderUid: dnn
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards/dnn
+
+  - name: nst
+    folder: NST
+    folderUid: nst
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards/nst

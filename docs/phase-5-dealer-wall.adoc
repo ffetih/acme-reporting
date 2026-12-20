@@ -117,6 +117,8 @@ cd ..
 
 `verify` runs the unit tests and `MetricsRepositoryIT`, which starts Postgres 18 with
 Testcontainers, runs the real `db/init` scripts and checks the wall as `metrics_api`.
+It also leaves `target/metrics-api-0.1.0.jar`: the image in the next step is built from
+exactly that tested jar, like identity-provider's, so the image build needs no Maven.
 
 == Step 3 – Start it
 

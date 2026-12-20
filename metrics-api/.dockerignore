@@ -1,6 +1,9 @@
-target/
+# The image needs only the packaged jar (built by ./mvnw verify).
 .idea/
 *.iml
 .mvn/
 mvnw
 mvnw.cmd
+src/
+target/*
+!target/metrics-api-*.jar

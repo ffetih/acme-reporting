@@ -1,0 +1,42 @@
+= ADR-0002: Dealers reach data only through an API that reads the dealer from the token
+:status: Accepted
+
+== Context
+
+After ADR-0001, each customer org's SQL datasource logs in as one Postgres role per
+customer. All dealers of a customer share that role, so a dealer can query another
+dealer of the same customer (demonstrated in Phase 3). Grafana's Postgres datasource
+connects with fixed credentials and cannot pass the logged-in user to the database.
+In open-source Grafana every org member can query every datasource of the org.
+
+== Decision
+
+* Dealers query `metrics-api`, a Spring Boot resource server, through Grafana's
+  Infinity datasource with *Forward OAuth Identity*: Grafana attaches the user's
+  Keycloak access token on the server side. `use_refresh_token` keeps it valid.
+* `metrics-api` validates issuer, signature and `azp = acme-reporting` (identity-provider
+  ADR-0011), takes the dealer from `preferred_username`, and requires the matching
+  `reporting.<customer>` role. Endpoints are fixed (`/v1/me/...`) and take no dealer.
+* Every read runs in one read-only transaction that sets `app.customer` and `app.dealer`
+  transaction-locally. RLS policies for the DB user `metrics_api` match only those values,
+  and nothing when they are unset.
+* Customer orgs lose their SQL datasource.
+
+== Consequences
+
+* Dealer-level isolation holds even if an API query forgets its `WHERE` clause.
+* Dealers lose ad-hoc SQL; new figures need new endpoints.
+* The identity authority stays identity-provider: other tenant apps could use the same
+  API by being added to the `azp` allowlist.
+* One more service to build, run and monitor.
+
+== Alternatives considered
+
+* *One DB role and datasource per dealer*: hundreds of datasources, and open-source
+  Grafana cannot restrict a datasource to one user inside an org, so it would need an
+  org per dealer.
+* *Grafana's own ID token (`X-Grafana-Id`)*: also signed and forwardable, but it makes
+  Grafana the identity authority for the API. Keycloak's token keeps one authority for
+  all of Acme's apps.
+* *Session variable set by the SQL itself*: any free SQL could set it; only code that
+  owns the scope, like `metrics-api`, may set it.

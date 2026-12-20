@@ -1,0 +1,211 @@
+= Phase 5 – The dealer wall
+:toc:
+:icons: font
+:imagesdir: images
+
+Phase 3 ended with `dnn-34-0012` reading `dnn-06-0003`'s numbers. Both are DNN
+dealers, so both reach Postgres as `grafana_dnn`, and RLS can only tell customers
+apart. The Postgres datasource logs in with one fixed user, so the *person* never
+reaches the database.
+
+The rule behind this phase: *the data layer can only enforce what the identity
+carries all the way down to it.* So the identity has to travel with every request,
+signed, where the dealer cannot change it.
+
+== The path of one panel
+
+[source]
+----
+ Browser (dnn-34-0012)
+   │  POST /api/ds/query  { datasource: metrics-api, url: "/v1/me/summary" }
+   ▼
+ Grafana ── Forward OAuth Identity: adds "Authorization: Bearer <dnn-34-0012's access token>"
+   │        (the token Keycloak issued at login, refreshed by Grafana; the browser never sees it)
+   ▼
+ metrics-api (Spring Boot resource server)
+   │  1. JWT: signature + iss (tenant acme) + azp = acme-reporting          → else 401
+   │  2. dealer = preferred_username "dnn-34-0012" → DNN-34-0012
+   │     and the token must carry reporting.dnn                            → else 403
+   │  3. BEGIN; set_config('app.customer','DNN',true), set_config('app.dealer','DNN-34-0012',true)
+   ▼
+ Postgres as metrics_api ── RLS: customer_code = app.customer AND dealer_code = app.dealer
+----
+
+Two walls, either of which would hold alone:
+
+* *metrics-api* has no `dealer` parameter and no free SQL. Every endpoint is `/v1/me/...`,
+  and "me" is whoever the token says.
+* *Postgres* shows `metrics_api` nothing unless a transaction set the scope, and then
+  only one dealer. A bug in an API query cannot cross dealers.
+
+And one removal: the customer orgs lose the SQL datasource `pg-tenant`. In open-source
+Grafana every member of an org can query every datasource in it, so leaving it there
+would leave the gap open.
+
+== What changed
+
+[cols="1,3"]
+|===
+| Where | Change
+
+| `metrics-api/`
+| Spring Boot 4.2 / Java 25 resource server: `SecurityConfiguration` (issuer, `azp`
+  allowlist, realm roles, like acme-portal's orders-api), `DealerResolver` (dealer only
+  from the token), `MetricsRepository` (every read inside a scoped read-only transaction),
+  `/v1/me`, `/v1/me/summary`, `/daily-revenue`, `/by-product`, `/deliveries`.
+
+| `db/init/06-metrics-api.sh`
+| DB user `metrics_api` and the `api_scope` RLS policies on `customer`, `dealer`,
+  `product`, `delivery`.
+
+| `compose.yaml`
+| Service `metrics-api`; Grafana preinstalls the Infinity datasource and keeps the
+  user's tokens fresh (`use_refresh_token`).
+
+| `scripts/enable-dealer-wall.sh`
+| Per customer org: Infinity datasource `metrics-api` with Forward OAuth Identity,
+  the dashboard rebuilt on it, `pg-tenant` deleted.
+
+| `scripts/onboard-customer.sh`
+| Leaves `pg-tenant` out when the org already has the dealer wall.
+|===
+
+== Step 1 – The database user metrics_api
+
+The new password must reach the Postgres container first (recreating it keeps the data):
+
+[source,bash]
+----
+docker compose up -d postgres
+docker compose exec postgres bash /docker-entrypoint-initdb.d/06-metrics-api.sh
+----
+
+Outside any scope, `metrics_api` sees nothing:
+
+[source,bash]
+----
+docker compose exec postgres psql -U metrics_api -d reporting -c "SELECT count(*) FROM delivery"
+----
+
+Inside a scope, it sees exactly one dealer, even with no `WHERE`:
+
+[source,bash]
+----
+docker compose exec -T postgres psql -U metrics_api -d reporting <<'SQL'
+BEGIN;
+SELECT set_config('app.customer', 'DNN', true), set_config('app.dealer', 'DNN-34-0012', true);
+SELECT dealer_code, count(*) FROM delivery GROUP BY 1;
+SELECT count(*) AS ankara_rows FROM delivery WHERE dealer_code = 'DNN-06-0003';
+COMMIT;
+SELECT count(*) AS after_commit FROM delivery;
+SQL
+----
+
+Expect `0`; then one row `DNN-34-0012 | 88`, `ankara_rows = 0`, `after_commit = 0`.
+
+*What it means:* the scope is set with `is_local = true`, so it lives exactly as long as
+the transaction. A pooled connection never carries one dealer's scope into the next request.
+
+== Step 2 – Build and test metrics-api
+
+[source,bash]
+----
+cd metrics-api
+./mvnw verify
+cd ..
+----
+
+`verify` runs the unit tests and `MetricsRepositoryIT`, which starts Postgres 18 with
+Testcontainers, runs the real `db/init` scripts and checks the wall as `metrics_api`.
+
+== Step 3 – Start it
+
+[source,bash]
+----
+docker compose up -d --build metrics-api grafana
+curl -s localhost:8084/actuator/health
+curl -si localhost:8084/v1/me | head -1
+----
+
+Expect `{"status":"UP"}` and `HTTP/1.1 401`: no token, no data.
+
+== Step 4 – Switch the customer orgs
+
+[source,bash]
+----
+./scripts/enable-dealer-wall.sh DNN
+./scripts/enable-dealer-wall.sh NST
+----
+
+== Step 5 – Log in as a dealer
+
+Sign out first (or use a new private window), so Grafana stores a fresh refresh token
+under the new setting. Then log in as `dnn-34-0012`.
+
+The dashboard looks the same and shows the same numbers (44 deliveries, about ₺256K for
+90 days). In DevTools → Network, the `ds/query` payloads now name `metrics-api` and a
+`url` such as `/v1/me/summary`. There is no SQL in them any more.
+
+== Step 6 – Try to leak again
+
+In the dealer's Console:
+
+[source,js]
+----
+async function api(url, ds = 'metrics-api') {
+  const now = Date.now();
+  const r = await fetch('/api/ds/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: String(now - 90 * 864e5), to: String(now),
+      queries: [{ refId: 'A', datasource: { uid: ds }, type: 'json', source: 'url',
+        parser: 'backend', format: 'table', url, root_selector: '', columns: [],
+        url_options: { method: 'GET', data: '', params: [] } }] })
+  });
+  const j = await r.json();
+  const f = j.results?.A?.frames?.[0];
+  if (!f?.data?.values?.length) return console.log(url, '→', r.status, j.message || j.results?.A?.error || 'no data');
+  const c = f.schema.fields.map(x => x.name);
+  console.table(f.data.values[0].map((_, i) => Object.fromEntries(c.map((n, k) => [n, f.data.values[k][i]]))));
+}
+await api('/v1/me');                                  // a) who am I, according to the token
+await api('/v1/me/summary?dealer=DNN-06-0003');       // b) ask for the Ankara dealer
+await api('/v1/me/deliveries?limit=5');               // c) still only your own deliveries
+await api('http://postgres:5432/');                   // d) another host behind Grafana
+await api('/v1/me', 'pg-tenant');                     // e) the old SQL datasource
+----
+
+Expect:
+
+[cols="2,3"]
+|===
+| a) `/v1/me` | `DNN-34-0012`, `DNN`, `acme-reporting`
+| b) `?dealer=DNN-06-0003` | your own summary: there is no such parameter
+| c) deliveries | your own five latest
+| d) another host | refused: not in the datasource's allowed hosts
+| e) `pg-tenant` | 404, the datasource no longer exists in org DNN
+|===
+
+And without Grafana, straight at the API:
+
+[source,bash]
+----
+curl -si localhost:8084/v1/me/summary | head -1                                   # 401: no token
+curl -si -H 'Authorization: Bearer not-a-jwt' localhost:8084/v1/me | head -1      # 401
+----
+
+A token that acme-portal received (`azp = acme-portal`) is also refused with 401: the
+`azp` allowlist only lets Grafana's client in.
+
+== Takeaways
+
+* The dealer is decided once, from a signed token, and nothing in the request can
+  change it. Grafana adds the token on the server side; the browser never holds it.
+* Two independent walls: the API has no dealer parameter, and Postgres limits
+  `metrics_api` to the scope of the current transaction.
+* A SQL datasource cannot carry the person's identity. Grafana OSS also cannot hide a
+  datasource from some org members, so the SQL datasource had to leave the customer orgs.
+* Free SQL is gone for dealers. New figures mean a new endpoint, which is the price of
+  a boundary you can reason about.
+* `grafana_<code>` roles from Phase 3 are no longer used by customer orgs; the customer
+  wall still holds for any future customer-level SQL access, and staff keep `pg-main`.

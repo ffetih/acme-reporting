@@ -10,6 +10,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       GRAFANA_READER_PASSWORD: ${GRAFANA_READER_PASSWORD:-grafana_reader}
+      METRICS_API_DB_PASSWORD: ${METRICS_API_DB_PASSWORD:-metrics_api}   # read by db/init/06-metrics-api.sh
     ports:
       - "${POSTGRES_PORT:-5433}:5432"
     volumes:
@@ -74,6 +75,13 @@ services:
       # Link the first SSO login to the existing Phase 1 user with the same email,
       # so team memberships survive. Only safe because one IdP we control owns the emails.
       GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "true"
+
+      # --- Phase 5: the dealer wall ---
+      # Keep the user's Keycloak tokens fresh: the Metrics API datasource forwards the
+      # ACCESS token (5-minute lifetime), and Grafana only attaches it when it can refresh it.
+      GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN: "true"
+      # JSON/REST datasource that can forward the user's OAuth token ("Forward OAuth Identity").
+      GF_PLUGINS_PREINSTALL: yesoreyeram-infinity-datasource
     extra_hosts:
       - "id.localtest.me:host-gateway"
     ports:
@@ -82,6 +90,22 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
+
+  # Phase 5: the only way dealers reach data. Validates the forwarded access token,
+  # takes the dealer from it and reads as metrics_api under dealer-level RLS.
+  metrics-api:
+    build: ./metrics-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      METRICS_DB_URL: jdbc:postgresql://postgres:5432/reporting
+      METRICS_API_DB_PASSWORD: ${METRICS_API_DB_PASSWORD:-metrics_api}
+      ACME_ISSUER_URI: ${ACME_ISSUER_URI:-http://id.localtest.me:8080/realms/acme}
+    extra_hosts:
+      - "id.localtest.me:host-gateway"     # the issuer, for discovery and JWKS
+    ports:
+      - "${METRICS_API_PORT:-8084}:8084"
 
 volumes:
   pgdata:

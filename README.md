@@ -1,5 +1,7 @@
 # acme-reporting
 
+[![ci](https://github.com/ffetih/acme-reporting/actions/workflows/ci.yml/badge.svg)](https://github.com/ffetih/acme-reporting/actions/workflows/ci.yml)
+
 Multi-tenant Grafana reporting for **Acme**, a demo tenant of
 [identity-provider](https://github.com/ffetih/identity-provider).
 

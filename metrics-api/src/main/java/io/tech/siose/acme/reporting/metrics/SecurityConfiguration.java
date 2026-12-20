@@ -40,7 +40,8 @@ class SecurityConfiguration {
     JwtDecoder jwtDecoder(
             @Value("${acme.issuer-uri}") String issuerUri,
             @Value("${acme.allowed-clients}") List<String> allowedClients) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
+        NimbusJwtDecoder decoder =
+                NimbusJwtDecoder.withIssuerLocation(issuerUri).build();
         decoder.setJwtValidator(jwtValidator(issuerUri, Set.copyOf(allowedClients)));
         return decoder;
     }

@@ -31,7 +31,9 @@ class TokenValidatorTest {
     @Test
     @DisplayName("Rejects a token from another tenant's issuer")
     void rejectsOtherIssuer() {
-        assertThat(validator.validate(jwt("http://id.localtest.me:8080/realms/beta", "acme-reporting")).hasErrors())
+        assertThat(validator
+                        .validate(jwt("http://id.localtest.me:8080/realms/beta", "acme-reporting"))
+                        .hasErrors())
                 .isTrue();
     }
 

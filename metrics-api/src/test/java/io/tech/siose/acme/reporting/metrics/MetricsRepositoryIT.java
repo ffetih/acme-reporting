@@ -46,11 +46,9 @@ class MetricsRepositoryIT {
 
     @BeforeAll
     static void connect() {
-        DataSource apiDataSource =
-                new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "metrics_api", API_PASSWORD);
+        DataSource apiDataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "metrics_api", API_PASSWORD);
         api = JdbcClient.create(apiDataSource);
-        admin = JdbcClient.create(
-                new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "postgres", "postgres"));
+        admin = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "postgres", "postgres"));
         repository = new MetricsRepository(api, new DataSourceTransactionManager(apiDataSource));
     }
 
@@ -71,27 +69,31 @@ class MetricsRepositoryIT {
     @Test
     @DisplayName("In scope, a query with no WHERE at all still sees one dealer")
     void rlsAloneLimitsToTheDealer() {
-        Long dealers = repository.inScope(ISTANBUL, () -> api.sql("SELECT count(DISTINCT dealer_code) FROM delivery")
-                .query(Long.class)
-                .single());
+        Long dealers = repository.inScope(
+                ISTANBUL,
+                () -> api.sql("SELECT count(DISTINCT dealer_code) FROM delivery")
+                        .query(Long.class)
+                        .single());
         assertThat(dealers).isEqualTo(1L);
     }
 
     @Test
     @DisplayName("In DNN-34-0012's scope, DNN-06-0003's rows do not exist")
     void otherDealerOfSameCustomerIsInvisible() {
-        Long rows = repository.inScope(ISTANBUL, () -> api.sql(
-                        "SELECT count(*) FROM delivery WHERE dealer_code = :other")
-                .param("other", ANKARA.code())
-                .query(Long.class)
-                .single());
+        Long rows = repository.inScope(
+                ISTANBUL,
+                () -> api.sql("SELECT count(*) FROM delivery WHERE dealer_code = :other")
+                        .param("other", ANKARA.code())
+                        .query(Long.class)
+                        .single());
         assertThat(rows).isZero();
     }
 
     @Test
     @DisplayName("Outside a scope, and after one ends, metrics_api sees nothing")
     void failsClosedOutsideScope() {
-        repository.inScope(ISTANBUL, () -> api.sql("SELECT 1").query(Integer.class).single());
+        repository.inScope(
+                ISTANBUL, () -> api.sql("SELECT 1").query(Integer.class).single());
 
         Long rows = api.sql("SELECT count(*) FROM delivery").query(Long.class).single();
 
@@ -101,10 +103,9 @@ class MetricsRepositoryIT {
     @Test
     @DisplayName("A dealer under the wrong customer matches nothing")
     void mismatchedCustomerMatchesNothing() {
-        Long rows = repository.inScope(new Dealer("DNN-34-0012", "NST"), () -> api.sql(
-                        "SELECT count(*) FROM delivery")
-                .query(Long.class)
-                .single());
+        Long rows = repository.inScope(
+                new Dealer("DNN-34-0012", "NST"),
+                () -> api.sql("SELECT count(*) FROM delivery").query(Long.class).single());
         assertThat(rows).isZero();
     }
 }

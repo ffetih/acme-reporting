@@ -41,7 +41,9 @@ class MetricsRepository {
     }
 
     Summary summary(Dealer dealer, LocalDate from, LocalDate to) {
-        return inScope(dealer, () -> jdbc.sql("""
+        return inScope(
+                dealer,
+                () -> jdbc.sql("""
                         SELECT count(*)                         AS deliveries,
                                coalesce(sum(amount_try), 0)     AS revenue,
                                coalesce(round(100.0 * count(*) FILTER (WHERE status <> 'DELIVERED')
@@ -49,30 +51,34 @@ class MetricsRepository {
                         FROM delivery
                         WHERE dealer_code = :dealer AND delivered_on BETWEEN :from AND :to
                         """)
-                .param("dealer", dealer.code())
-                .param("from", from)
-                .param("to", to)
-                .query(Summary.class)
-                .single());
+                        .param("dealer", dealer.code())
+                        .param("from", from)
+                        .param("to", to)
+                        .query(Summary.class)
+                        .single());
     }
 
     List<DailyRevenue> dailyRevenue(Dealer dealer, LocalDate from, LocalDate to) {
-        return inScope(dealer, () -> jdbc.sql("""
+        return inScope(
+                dealer,
+                () -> jdbc.sql("""
                         SELECT delivered_on AS day, sum(amount_try) AS revenue
                         FROM delivery
                         WHERE dealer_code = :dealer AND delivered_on BETWEEN :from AND :to
                         GROUP BY delivered_on
                         ORDER BY delivered_on
                         """)
-                .param("dealer", dealer.code())
-                .param("from", from)
-                .param("to", to)
-                .query(DailyRevenue.class)
-                .list());
+                        .param("dealer", dealer.code())
+                        .param("from", from)
+                        .param("to", to)
+                        .query(DailyRevenue.class)
+                        .list());
     }
 
     List<ProductRevenue> byProduct(Dealer dealer, LocalDate from, LocalDate to) {
-        return inScope(dealer, () -> jdbc.sql("""
+        return inScope(
+                dealer,
+                () -> jdbc.sql("""
                         SELECT p.name AS product, sum(d.quantity) AS quantity, sum(d.amount_try) AS revenue
                         FROM delivery d
                         JOIN product p ON p.sku = d.sku
@@ -80,15 +86,17 @@ class MetricsRepository {
                         GROUP BY p.name
                         ORDER BY revenue DESC
                         """)
-                .param("dealer", dealer.code())
-                .param("from", from)
-                .param("to", to)
-                .query(ProductRevenue.class)
-                .list());
+                        .param("dealer", dealer.code())
+                        .param("from", from)
+                        .param("to", to)
+                        .query(ProductRevenue.class)
+                        .list());
     }
 
     List<DeliveryRow> latestDeliveries(Dealer dealer, int limit) {
-        return inScope(dealer, () -> jdbc.sql("""
+        return inScope(
+                dealer,
+                () -> jdbc.sql("""
                         SELECT d.delivered_on, p.name AS product, d.quantity, d.amount_try, d.status
                         FROM delivery d
                         JOIN product p ON p.sku = d.sku
@@ -96,10 +104,10 @@ class MetricsRepository {
                         ORDER BY d.delivered_on DESC, d.id DESC
                         LIMIT :limit
                         """)
-                .param("dealer", dealer.code())
-                .param("limit", limit)
-                .query(DeliveryRow.class)
-                .list());
+                        .param("dealer", dealer.code())
+                        .param("limit", limit)
+                        .query(DeliveryRow.class)
+                        .list());
     }
 
     record Summary(long deliveries, BigDecimal revenue, BigDecimal lateOrReturnedPct) {}

@@ -50,7 +50,8 @@ class MetricsControllerTest {
     @Test
     @DisplayName("A staff token (ops-editor) is not a dealer: 403")
     void staffIsNotADealer() throws Exception {
-        mockMvc.perform(get("/v1/me/summary").with(jwt().jwt(DealerResolverTest.token("ops-editor", "reporting.editor"))))
+        mockMvc.perform(get("/v1/me/summary")
+                        .with(jwt().jwt(DealerResolverTest.token("ops-editor", "reporting.editor"))))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(repository);
     }

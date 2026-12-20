@@ -72,8 +72,7 @@ class MetricsController {
     }
 
     @GetMapping("/deliveries")
-    List<DeliveryRow> deliveries(
-            @AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "20") int limit) {
+    List<DeliveryRow> deliveries(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "20") int limit) {
         if (limit < 1 || limit > MAX_LIMIT) {
             throw new IllegalArgumentException("limit must be between 1 and " + MAX_LIMIT);
         }

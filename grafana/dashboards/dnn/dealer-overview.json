@@ -1,6 +1,6 @@
 {
   "uid": "dnn-dealer-overview",
-  "title": "DNN – Dealer overview",
+  "title": "DNN - Dealer overview",
   "description": "What a DNN Foods dealer sees after logging in. The SQL filters on ${__user.login}.",
   "tags": [
     "as-is",

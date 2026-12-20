@@ -79,7 +79,7 @@ Open http://localhost:3300 and log in as each user from the table.
 * As `DNN-34-0012`: only the *DNN* folder, no *Explore* in the menu, no
   *Connections* page. The dashboard shows only this dealer's numbers.
 * As `NST-35-0004`: only the *NST* folder.
-* As `admin`: the *Internal – Customer overview* dashboard shows both customers.
+* As `admin`: the *Internal - Customer overview* dashboard shows both customers.
 
 Take a screenshot of the separate Grafana login page. That is the
 "log in a second time" problem Phase 2 removes.

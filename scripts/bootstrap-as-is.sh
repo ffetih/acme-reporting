@@ -50,7 +50,10 @@ ensure_user() {
   else
     log "  = user  $login (id $id)"
   fi
-  api PATCH "/api/org/users/$id" "$(jq -nc --arg r "$role" '{role: $r}')" >/dev/null
+  # After Phase 2 the role comes from the IdP at every login and Grafana refuses
+  # manual changes for that user, which is fine.
+  api PATCH "/api/org/users/$id" "$(jq -nc --arg r "$role" '{role: $r}')" >/dev/null 2>&1 \
+    || log "    (role of $login is managed by SSO)"
   printf '%s' "$id"
 }
 

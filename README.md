@@ -35,8 +35,8 @@ Postgres  → WHAT data exists    one DB role per customer + Row-Level Security
 
 | Phase | What | Status |
 |---|---|---|
-| 1 | **As-is**: fake data, one org, folders + teams, local Grafana login, the leak demo | ✅ this branch |
-| 2 | **SSO**: Grafana as an OAuth client of identity-provider, `auto_login`, single logout | planned |
+| 1 | **As-is**: fake data, one org, folders + teams, local Grafana login, the leak demo | ✅ [guide](docs/phase-1-as-is.adoc) |
+| 2 | **SSO**: Grafana as an OAuth client of identity-provider, `auto_login`, single logout | ✅ [guide](docs/phase-2-sso.adoc) |
 | 3 | **Customer wall**: org per customer via `org_mapping`, datasource per org, one DB role per customer + RLS | planned |
 | 4 | **Inside a customer**: folders per region, team sync job (Team Sync is Enterprise-only) | planned |
 | 5 | **Dealer wall**: Spring Boot metrics API that filters by the dealer in the user's token | planned |
@@ -51,6 +51,18 @@ docker compose up -d              # Postgres 18 with fake data + Grafana 13.4 on
 ```
 
 Step-by-step guide with expected output: [docs/phase-1-as-is.adoc](docs/phase-1-as-is.adoc).
+
+## Add SSO (Phase 2)
+
+Needs identity-provider's k3d cluster with tenant `acme` onboarded.
+
+```bash
+export ACME_MANAGEMENT_SECRET=...   # tenant acme's management secret
+./scripts/setup-sso.sh              # client, roles, users via the Tenant API; sets GRAFANA_SSO=true in .env
+docker compose up -d grafana
+```
+
+Guide: [docs/phase-2-sso.adoc](docs/phase-2-sso.adoc).
 
 Fresh data (dates are relative to the day the DB was created):
 

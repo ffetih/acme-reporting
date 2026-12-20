@@ -1,0 +1,148 @@
+= Phase 2 – Single sign-on through identity-provider
+:toc:
+:icons: font
+
+Phase 1 had Grafana's own login page: one more password for every dealer.
+This phase makes Grafana an OIDC client of tenant `acme` in identity-provider,
+the same way acme-portal is. One login covers both.
+
+Isolation does *not* change here, so the Phase 1 leak still works. That is
+on purpose: SSO answers "who are you", not "what may you read".
+
+== How the login flows
+
+[source]
+----
+ Browser            Grafana :3300                 id.localtest.me:8080 (k3d Traefik → Keycloak, realm acme)
+    │  GET /            │                                   │
+    │──────────────────►│ auto_login: no login page         │
+    │  302 /realms/acme/protocol/openid-connect/auth?client_id=acme-reporting&code_challenge=…
+    │◄──────────────────│                                   │
+    │  login form (Acme Corp), forced password change on first login
+    │──────────────────────────────────────────────────────►│
+    │  302 /login/generic_oauth?code=…                      │
+    │──────────────────►│  POST /token (code + secret + PKCE verifier)
+    │                   │──────────────────────────────────►│   back channel: from the container,
+    │                   │◄──────────── id + access token ───│   id.localtest.me → host-gateway:8080
+    │                   │  GET /userinfo                    │
+    │                   │──────────────────────────────────►│
+    │                   │ role  ← realm_access.roles (access token)
+    │                   │ login ← preferred_username, user linked by email
+    │  session cookie   │                                   │
+    │◄──────────────────│                                   │
+----
+
+Two details make this work locally:
+
+* *Same host name on both channels.* The browser and the Grafana container both use
+  `id.localtest.me:8080`. In the container, `extra_hosts: id.localtest.me:host-gateway`
+  points that name at the host, where k3d's Traefik listens. So the token's `iss`
+  is the same URL Grafana was configured with.
+* *Roles are only in the access token.* identity-provider puts tenant roles in
+  `realm_access.roles` of the access token (not the ID token, not userinfo).
+  Grafana tries the ID token, then userinfo, then the access token. The role
+  expression returns `''` ("nothing here") until it reaches the access token.
+
+== Roles and users (all through the Tenant API)
+
+[cols="1,1,2"]
+|===
+| Tenant role | Grafana role | Given to
+
+| `reporting.admin` | Admin | nobody yet (local `admin` stays as break-glass)
+| `reporting.editor` | Editor | `ops-editor`
+| `reporting.dnn` | Viewer | `dnn-34-0012`, `dnn-06-0003`
+| `reporting.nst` | Viewer | `nst-35-0004`, `nst-01-0002`
+| none of these | *login denied* | e.g. `alice` from acme-portal
+|===
+
+`reporting.dnn` and `reporting.nst` already carry the customer. Phase 2 only
+uses them to say "Viewer". Phase 3 will also use them to pick the Grafana org.
+
+== Step 1 – Prerequisites
+
+identity-provider's k3d cluster is running and tenant `acme` is onboarded
+(acme-portal works). Check the public door and the token issuer:
+
+[source,bash]
+----
+curl -s http://id.localtest.me:8080/realms/acme/.well-known/openid-configuration | jq -r .issuer
+----
+
+Expect `http://id.localtest.me:8080/realms/acme`.
+
+== Step 2 – Register Grafana in tenant acme
+
+[source,bash]
+----
+export ACME_MANAGEMENT_SECRET=$(grep '^ACME_MANAGEMENT_SECRET=' ~/dev/acme-portal/.env | cut -d= -f2-)
+./scripts/setup-sso.sh
+----
+
+`+` means created, `=` means it already existed. A second run updates the
+client's URIs and *rotates its secret*, so always recreate Grafana afterwards.
+
+*What it means:* Acme, as a tenant, registered its own app and users through
+the facade. Nobody touched Keycloak directly.
+
+== Step 3 – Restart Grafana with SSO on
+
+[source,bash]
+----
+grep -E '^(GRAFANA_SSO|ACME_ISSUER_URI)=' .env      # the secret is there too, not shown
+docker compose up -d grafana
+docker compose exec grafana getent hosts id.localtest.me
+----
+
+The last command should print the host's address, not `127.0.0.1`.
+
+== Step 4 – Log in
+
+. Open http://localhost:3300 in a private window. There is no Grafana login
+  page: you land on the *Acme Corp* login page.
+. Sign in as `dnn-34-0012` / `TempDealerPass1!` and set a new password.
+. You are back in Grafana, *Viewer*, seeing only the DNN folder. The
+  dashboard still shows `DNN-34-0012`'s numbers.
+
+Check the role and the link to the Phase 1 user:
+
+[source,bash]
+----
+curl -s -u admin:admin 'http://localhost:3300/api/users/lookup?loginOrEmail=dnn-34-0012' \
+  | jq '{id, login, email, authLabels, isExternallySynced}'
+----
+
+Expect the *same* `id` as in Phase 1, `authLabels` with `Generic OAuth`, and
+`isExternallySynced: true`. Team `team-dnn` still lists the user: the email
+link kept the membership.
+
+Then try:
+
+* `ops-editor` (`TempOpsPass1!`): Editor, sees *Internal* too.
+* `alice` from acme-portal: Grafana refuses the login (no `reporting.*` role).
+* *Sign out*: you go through Keycloak's logout and land on its login page again.
+* Break-glass: http://localhost:3300/login?disableAutoLogin=true shows the local
+  login form for `admin`.
+
+== Step 5 – The leak is still there
+
+[source,bash]
+----
+./scripts/leak-demo.sh
+----
+
+Same result as in Phase 1. In the browser (F12 → Network → `ds/query`) the
+request now carries an SSO session cookie instead of a local one, but the SQL
+and the datasource are the same.
+
+== Takeaways
+
+* The second login is gone. Grafana trusts identity-provider, and roles are
+  managed in one place, the Tenant API.
+* Grafana sees roles because it reads the access token, as its last source.
+* `oauth_allow_insecure_email_lookup` linked old local users to their SSO
+  identity. It is only safe because one IdP that we control owns those emails.
+  Turn it off once the migration is done.
+* The local passwords from Phase 1 still exist. A real migration would remove
+  them (`leak-demo.sh` still uses them).
+* SSO did not touch isolation. That is Phase 3.

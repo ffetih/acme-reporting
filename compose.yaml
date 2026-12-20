@@ -59,13 +59,18 @@ services:
       GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
       # Roles live only in the ACCESS token (realm_access.roles). Grafana tries the ID token,
       # then userinfo, then the access token; '' means "not found here, keep looking".
-      # No reporting.* role at all -> '' everywhere -> login denied (role_attribute_strict).
+      #
+      # Phase 3: WHICH org and WHICH role there come from org_mapping (below). This
+      # expression only decides:  Admin | 'None' (allowed, no extra role) | '' (no
+      # reporting.* role at all -> login denied by role_attribute_strict).
       GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: >-
-        contains(realm_access.roles || `[]`, 'reporting.admin') && 'Admin' ||
-        contains(realm_access.roles || `[]`, 'reporting.editor') && 'Editor' ||
-        (contains(realm_access.roles || `[]`, 'reporting.dnn') || contains(realm_access.roles || `[]`, 'reporting.nst')) && 'Viewer' ||
-        ''
+        realm_access && (contains(realm_access.roles, 'reporting.admin') && 'Admin' ||
+        length(realm_access.roles[?starts_with(@, 'reporting.')]) > `0` && 'None') || ''
       GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: "true"
+      # Tenant role -> Grafana org. Main Org (id 1) is Acme staff only; each customer
+      # has its own org, added by scripts/onboard-customer.sh (which updates .env).
+      GF_AUTH_GENERIC_OAUTH_ORG_ATTRIBUTE_PATH: realm_access.roles
+      GF_AUTH_GENERIC_OAUTH_ORG_MAPPING: ${GRAFANA_ORG_MAPPING:-reporting.admin:1:Admin reporting.editor:1:Editor}
       # Link the first SSO login to the existing Phase 1 user with the same email,
       # so team memberships survive. Only safe because one IdP we control owns the emails.
       GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "true"

@@ -120,6 +120,12 @@ Testcontainers, runs the real `db/init` scripts and checks the wall as `metrics_
 It also leaves `target/metrics-api-0.1.0.jar`: the image in the next step is built from
 exactly that tested jar, like identity-provider's, so the image build needs no Maven.
 
+TIP: If the build stops at `spotless:check` with "format violations", nothing is broken:
+the code only needs Palantir's line breaks. Run `./mvnw spotless:apply`, commit, and verify again.
+
+After any Java change: `./mvnw verify` first, then `docker compose up -d --build metrics-api`.
+The image then always holds the last tested jar.
+
 == Step 3 – Start it
 
 [source,bash]
@@ -175,18 +181,43 @@ await api('/v1/me/summary?dealer=DNN-06-0003');       // b) ask for the Ankara d
 await api('/v1/me/deliveries?limit=5');               // c) still only your own deliveries
 await api('http://postgres:5432/');                   // d) another host behind Grafana
 await api('/v1/me', 'pg-tenant');                     // e) the old SQL datasource
+await api('@postgres:5432/');                         // f) the "userinfo" trick
 ----
 
-Expect:
+What the run returned, logged in as `dnn-34-0012`:
 
-[cols="2,3"]
+[cols="2,2,3"]
 |===
-| a) `/v1/me` | `DNN-34-0012`, `DNN`, `acme-reporting`
-| b) `?dealer=DNN-06-0003` | your own summary: there is no such parameter
-| c) deliveries | your own five latest
-| d) another host | refused: not in the datasource's allowed hosts
-| e) `pg-tenant` | 404, the datasource no longer exists in org DNN
+| Attempt | Result | What it shows
+
+| a) `/v1/me`
+| `DNN-34-0012`, `DNN`, `acme-reporting`
+| The API knows the user from the token alone, including the app that asked (`azp`).
+
+| b) `?dealer=DNN-06-0003`
+| 44 deliveries, 6.82 %, ₺255,842: the dealer's *own* summary
+| The parameter is ignored. There is no such input; "me" comes from the token.
+
+| c) `deliveries?limit=5`
+| Ayran ₺1,080, Butter ₺4,180, Ayran ₺864, Kefir ₺5,940, …
+| Exactly this dealer's latest deliveries, the same rows the Phase 1 SQL dashboard showed.
+
+| d) `http://postgres:5432/`
+| 400: `parse "http://metrics-api:8084http://postgres:5432/": invalid port`
+| Infinity always puts the datasource URL in front of the query's URL, so an absolute
+  URL turns into a broken one. A first fence, before any check.
+
+| e) `pg-tenant`
+| 404: `Data source not found`
+| The SQL datasource is gone from org DNN; there is no route around the API.
 |===
+
+*About f):* d) was stopped by the URL being glued together, not by a security check.
+f) is the URL that *does* parse after gluing: `http://metrics-api:8084@postgres:5432/`.
+A URL parser reads everything before `@` as user name and password, so the host becomes
+`postgres`. This is the classic server-side request forgery (SSRF) trick: making
+Grafana's server call something the user cannot reach. The datasource's `allowedHosts`
+(only `http://metrics-api:8084`) is the second fence that must refuse it.
 
 And without Grafana, straight at the API:
 
@@ -203,6 +234,9 @@ A token that acme-portal received (`azp = acme-portal`) is also refused with 401
 
 * The dealer is decided once, from a signed token, and nothing in the request can
   change it. Grafana adds the token on the server side; the browser never holds it.
+* `http://metrics-api:8084` exists only inside the compose network (Docker's DNS resolves
+  the service name). The browser never calls it; Grafana's server does, and its
+  `allowedHosts` keeps that server from being used as a proxy to anything else.
 * Two independent walls: the API has no dealer parameter, and Postgres limits
   `metrics_api` to the scope of the current transaction.
 * A SQL datasource cannot carry the person's identity. Grafana OSS also cannot hide a

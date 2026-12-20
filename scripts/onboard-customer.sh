@@ -88,6 +88,14 @@ fi
 api POST "/api/orgs/$ORG_ID/users" "$(jq -nc --arg u "$ADMIN_USER" '{loginOrEmail: $u, role: "Admin"}')" \
   >/dev/null 2>&1 || true   # the local admin must be in the org to manage it
 
+if api GET /api/datasources/uid/metrics-api >/dev/null 2>&1; then
+  # Phase 5 is on for this org: no SQL datasource may come back (see enable-dealer-wall.sh).
+  log "4/6 Grafana: org $CODE has the dealer wall (metrics-api); skipping pg-tenant"
+  log "5/6 Grafana: skipping the SQL dashboard"
+  SKIP_SQL=1
+fi
+
+if [[ -z ${SKIP_SQL:-} ]]; then
 log "4/6 Grafana: datasource pg-tenant -> $ROLE"
 DS=$(jq -nc --arg user "$ROLE" --arg pw "$PW" '{
   name: "Reporting DB", uid: "pg-tenant", type: "grafana-postgresql-datasource", access: "proxy",
@@ -106,6 +114,7 @@ api GET /api/folders/dealers >/dev/null 2>&1 \
 api POST /api/dashboards/db "$(jq -c '{dashboard: (. + {id: null}), folderUid: "dealers",
   overwrite: true, message: "onboard-customer.sh"}' "$DASHBOARD_FILE")" >/dev/null
 log "  = Dealers/$(jq -r .title "$DASHBOARD_FILE")"
+fi
 
 log "6/6 .env: org mapping for $TENANT_ROLE"
 touch .env && chmod 600 .env

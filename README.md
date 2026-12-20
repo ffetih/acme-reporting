@@ -39,7 +39,7 @@ Postgres  → WHAT data exists    one DB role per customer + Row-Level Security
 | 2 | **SSO**: Grafana as an OAuth client of identity-provider, `auto_login`, single logout | ✅ [guide](docs/phase-2-sso.adoc) |
 | 3 | **Customer wall**: org per customer via `org_mapping`, datasource per org, one DB role per customer + RLS | ✅ [guide](docs/phase-3-customer-wall.adoc), [ADR-0001](docs/adr/0001-customer-isolation-in-postgres.adoc) |
 | 4 | **Inside a customer**: folders per region, team sync job (Team Sync is Enterprise-only) | planned |
-| 5 | **Dealer wall**: Spring Boot metrics API that filters by the dealer in the user's token | planned |
+| 5 | **Dealer wall**: Spring Boot metrics API that filters by the dealer in the user's token | ✅ [guide](docs/phase-5-dealer-wall.adoc), [ADR-0002](docs/adr/0002-dealer-isolation-through-the-token.adoc) |
 | 6 | k3d + Argo CD, docs site | planned |
 
 ## Run Phase 1 (WSL)
@@ -76,6 +76,19 @@ docker compose up -d grafana        # picks up the new org mapping
 
 Guide: [docs/phase-3-customer-wall.adoc](docs/phase-3-customer-wall.adoc).
 
+## Dealer wall (Phase 5)
+
+```bash
+docker compose up -d postgres       # picks up METRICS_API_DB_PASSWORD
+docker compose exec postgres bash /docker-entrypoint-initdb.d/06-metrics-api.sh   # existing database only
+(cd metrics-api && ./mvnw verify)   # unit tests + Testcontainers IT
+docker compose up -d --build metrics-api grafana
+./scripts/enable-dealer-wall.sh DNN
+./scripts/enable-dealer-wall.sh NST
+```
+
+Guide: [docs/phase-5-dealer-wall.adoc](docs/phase-5-dealer-wall.adoc).
+
 Fresh data (dates are relative to the day the DB was created):
 
 ```bash
@@ -87,6 +100,7 @@ docker compose down -v && docker compose up -d && ./scripts/bootstrap-as-is.sh
 ```
 db/init/        schema, 81 provinces, fake dealers and deliveries, Grafana DB user
 grafana/        provisioning (datasource, folders) and dashboards
-scripts/        bootstrap (users/teams/permissions via the Grafana API), leak demo
+scripts/        bootstrap, SSO setup, customer onboarding, dealer wall, leak demo
+metrics-api/    Spring Boot resource server: dealer metrics from the token (Phase 5)
 docs/           phase guides and decisions
 ```

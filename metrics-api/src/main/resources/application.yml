@@ -1,0 +1,28 @@
+server:
+  port: 8084
+
+acme:
+  issuer-uri: ${ACME_ISSUER_URI:http://id.localtest.me:8080/realms/acme}
+  # Only tokens issued to these clients (azp) are accepted: Grafana's client.
+  allowed-clients: ${METRICS_ALLOWED_CLIENTS:acme-reporting}
+
+metrics:
+  # Day boundaries for the dealer's figures.
+  zone: ${METRICS_ZONE:Europe/Istanbul}
+
+spring:
+  application:
+    name: acme-metrics-api
+  datasource:
+    url: ${METRICS_DB_URL:jdbc:postgresql://localhost:5433/reporting}
+    # metrics_api sees nothing until a transaction sets app.customer and app.dealer (db/init/06).
+    username: metrics_api
+    password: ${METRICS_API_DB_PASSWORD:metrics_api}
+    hikari:
+      maximum-pool-size: 5
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

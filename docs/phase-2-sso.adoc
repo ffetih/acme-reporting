@@ -1,6 +1,7 @@
 = Phase 2 – Single sign-on through identity-provider
 :toc:
 :icons: font
+:imagesdir: images
 
 Phase 1 had Grafana's own login page: one more password for every dealer.
 This phase makes Grafana an OIDC client of tenant `acme` in identity-provider,
@@ -85,6 +86,9 @@ client's URIs and *rotates its secret*, so always recreate Grafana afterwards.
 *What it means:* Acme, as a tenant, registered its own app and users through
 the facade. Nobody touched Keycloak directly.
 
+.First run of `setup-sso.sh`, then Grafana recreated with SSO on
+image::phase-2/01-setup-sso-output.png[setup-sso.sh output]
+
 == Step 3 – Restart Grafana with SSO on
 
 [source,bash]
@@ -100,6 +104,9 @@ The last command should print the host's address, not `127.0.0.1`.
 
 . Open http://localhost:3300 in a private window. There is no Grafana login
   page: you land on the *Acme Corp* login page.
++
+.Grafana's `auto_login` sent the browser straight to Keycloak: note `client_id=acme-reporting` and the PKCE `code_challenge` in the address bar
+image::phase-2/02-acme-login-page.png[Acme Corp login page for client acme-reporting]
 . Sign in as `dnn-34-0012` / `TempDealerPass1!` and set a new password.
 . You are back in Grafana, *Viewer*, seeing only the DNN folder. The
   dashboard still shows `DNN-34-0012`'s numbers.
@@ -115,6 +122,9 @@ curl -s -u admin:admin 'http://localhost:3300/api/users/lookup?loginOrEmail=dnn-
 Expect the *same* `id` as in Phase 1, `authLabels` with `Generic OAuth`, and
 `isExternallySynced: true`. Team `team-dnn` still lists the user: the email
 link kept the membership.
+
+.The first SSO login already has "Recent: 10m ago" from Phase 1: Grafana linked it to the existing user by email
+image::phase-2/03-grafana-after-sso.png[Grafana home after the first SSO login,width=75%]
 
 Then try:
 
@@ -134,6 +144,15 @@ Then try:
 Same result as in Phase 1. In the browser (F12 → Network → `ds/query`) the
 request now carries an SSO session cookie instead of a local one, but the SQL
 and the datasource are the same.
+
+.The browser has already put `dnn-34-0012` into the SQL before sending it to `pg-main`
+image::phase-2/04-payload-dealer-in-sql.png[ds/query payload with the dealer filled into rawSql]
+
+From the dealer's own DevTools *Console*, a `fetch('/api/ds/query')` with
+changed SQL is enough:
+
+.Logged in as DNN-34-0012 through SSO, reading NST-35-0004's deliveries and revenue
+image::phase-2/05-console-leak-nst.png[Console: a DNN dealer reads an NST dealer]
 
 == Takeaways
 

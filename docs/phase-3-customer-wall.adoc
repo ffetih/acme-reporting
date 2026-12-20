@@ -1,6 +1,7 @@
 = Phase 3 – The customer wall
 :toc:
 :icons: font
+:imagesdir: images
 
 Phases 1 and 2 showed that a dealer can send any SQL through Grafana and read
 every customer's data. Hiding screens (Viewer role, folders) and adding SSO
@@ -127,6 +128,12 @@ Private window, http://localhost:3300, `dnn-34-0012`.
   same numbers as before (44 deliveries for the last 90 days).
 * The user menu has no org switcher: DNN is the only org.
 
+.The dealer in org DNN: folder *Dealers*, the shared *Dealer overview*, same numbers as before
+image::phase-3/01-dealer-dashboard-org-dnn.png[Dealer overview in org DNN]
+
+.The panels now query `pg-tenant` (`datasourceId` 2), the DNN org's own datasource
+image::phase-3/02-payload-pg-tenant.png[ds/query payload using pg-tenant]
+
 Check the memberships from the admin side:
 
 [source,bash]
@@ -150,7 +157,25 @@ In the dealer's browser, DevTools → *Console*, run the Phase 2 snippet three w
   Remove the `WHERE` → only `DNN` totals.
 . With `uid: 'pg-main'` → an error: that datasource does not exist in org DNN.
 . With `uid: 'pg-main'` and `headers: { 'Content-Type': 'application/json', 'X-Grafana-Org-Id': '1' }`
-  → refused: the dealer is not a member of Main Org.
+  → refused in Main Org.
+
+What the run showed:
+
+[cols="2,1,3"]
+|===
+| Attempt | Status | Result
+
+| `pg-tenant`, SQL without any `WHERE` | 200 | one row: `DNN`, 13 560 deliveries
+| `pg-main` | 404 | `Data source not found`
+| `pg-main` with `X-Grafana-Org-Id: 1` | 403 | `Permissions needed: datasources:query`
+|===
+
+.All three attempts from the dealer's Console: two refused, and the one that runs only sees DNN
+image::phase-3/03-leak-attempts-blocked.png[Console: 404, 403 and a DNN-only result]
+
+The 403 says Grafana evaluated the dealer inside Main Org and found no permission.
+The membership check in Step 4 tells whether the dealer is no longer in Main Org,
+or still in it with the role `None` (no permissions). Either way nothing can be queried there.
 
 Or from WSL (the dealer's Phase 1 local password still works):
 
@@ -164,6 +189,31 @@ ORG_ID=1 ./scripts/leak-demo.sh                  # refused
 
 Log in as `ops-editor`: Main Org, *Internal - Customer overview* with both
 customers. Staff use `pg-main` / `grafana_reader`, which has its own policy.
+
+== Step 7 – What is still open
+
+Still as `dnn-34-0012`, ask for another *DNN* dealer:
+
+[source,js]
+----
+await q('pg-tenant', "SELECT dealer_code, count(*) AS deliveries, sum(amount_try) AS revenue " +
+  "FROM delivery WHERE dealer_code = 'DNN-06-0003' GROUP BY 1");
+----
+
+.The İstanbul dealer reads the Ankara dealer: both are DNN, so both use `grafana_dnn`
+image::phase-3/04-dealer-reads-other-dealer.png[Console: DNN-34-0012 reads DNN-06-0003]
+
+[source]
+----
+ dnn-34-0012 ─┐
+ dnn-06-0003 ─┼─► org DNN ─► pg-tenant ─► grafana_dnn ─► RLS: customer = DNN   ✅
+              ┘                                          which dealer?        ❓
+----
+
+The Postgres datasource always logs in as one fixed user, so the person's identity
+never reaches the database. The data layer can only enforce what the identity
+carries all the way down to it. Phase 5 makes the signed access token travel with
+the request.
 
 == Takeaways
 

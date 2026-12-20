@@ -81,7 +81,7 @@ Guide: [docs/phase-3-customer-wall.adoc](docs/phase-3-customer-wall.adoc).
 ```bash
 docker compose up -d postgres       # picks up METRICS_API_DB_PASSWORD
 docker compose exec postgres bash /docker-entrypoint-initdb.d/06-metrics-api.sh   # existing database only
-(cd metrics-api && ./mvnw verify)   # unit tests + Testcontainers IT
+(cd metrics-api && ./mvnw verify)   # unit tests + Testcontainers IT; the image uses this jar
 docker compose up -d --build metrics-api grafana
 ./scripts/enable-dealer-wall.sh DNN
 ./scripts/enable-dealer-wall.sh NST

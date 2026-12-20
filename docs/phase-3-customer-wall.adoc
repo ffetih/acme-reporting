@@ -1,0 +1,180 @@
+= Phase 3 – The customer wall
+:toc:
+:icons: font
+
+Phases 1 and 2 showed that a dealer can send any SQL through Grafana and read
+every customer's data. Hiding screens (Viewer role, folders) and adding SSO
+did not change that, because the boundary was on the wrong side of the wire.
+
+This phase moves the boundary to where the dealer cannot reach it: the
+credentials the datasource uses, enforced by Postgres.
+
+== Three locks, now all closed for customers
+
+[source]
+----
+ Keycloak (identity-provider)   WHO you are       dnn-34-0012, roles [reporting.dnn]
+          │  access token
+          ▼
+ Grafana                         WHAT you open     org_mapping: reporting.dnn → org "DNN" (Viewer)
+   ├─ Main Org  (Acme staff)  ── datasource pg-main   → DB user grafana_reader  ─┐
+   ├─ Org DNN                 ── datasource pg-tenant → DB user grafana_dnn     ─┤
+   └─ Org NST                 ── datasource pg-tenant → DB user grafana_nst     ─┤
+          ▼                                                                      │
+ Postgres                        WHAT data exists  RLS: grafana_tenant members   ◄┘
+                                                   see only tenant_customer()'s rows
+----
+
+*Mental model:* before, every org had the same master key (`grafana_reader`),
+and the dashboard politely asked the dealer to look only at their own room.
+Now each customer's org holds a key that only opens that customer's rooms.
+Whatever SQL a dealer writes, the key decides what exists.
+
+== What changed
+
+[cols="1,3"]
+|===
+| Where | Change
+
+| `db/init/05-tenant-isolation.sql`
+| Group role `grafana_tenant`, mapping table `tenant_role`, function
+  `tenant_customer()`, RLS policies on `customer`, `dealer`, `product`, `delivery`.
+  `grafana_reader` (staff) keeps an "all rows" policy.
+
+| `scripts/onboard-customer.sh`
+| One customer end to end: DB login role + mapping, Grafana org, datasource
+  (random password, never printed), folder and dashboard, org mapping in `.env`.
+
+| `compose.yaml`
+| `org_attribute_path` + `org_mapping`. The role expression now only decides
+  Admin / allowed / denied; the org and the role inside it come from `org_mapping`.
+
+| `grafana/tenant-dashboards/dealer-overview.json`
+| One dashboard for every customer org, using datasource `pg-tenant`.
+|===
+
+== Step 1 – Turn on RLS in the existing database
+
+New databases get this automatically (it is in `db/init`). Yours already exists:
+
+[source,bash]
+----
+docker compose exec -T postgres psql -U postgres -d reporting -v ON_ERROR_STOP=1 \
+  < db/init/05-tenant-isolation.sql
+----
+
+The `NOTICE: policy ... does not exist, skipping` lines are expected on the
+first run: the script drops each policy before creating it, so it can be re-run.
+
+Staff must still see both customers:
+
+[source,bash]
+----
+docker compose exec postgres psql -U grafana_reader -d reporting -c \
+  "SELECT customer_code, count(*) FROM delivery GROUP BY 1"
+----
+
+== Step 2 – Onboard the two customers
+
+[source,bash]
+----
+./scripts/onboard-customer.sh DNN
+./scripts/onboard-customer.sh NST
+grep ORG_MAPPING .env
+----
+
+Now ask Postgres directly, as each customer's role (inside the container, the
+local socket needs no password):
+
+[source,bash]
+----
+docker compose exec postgres psql -U grafana_dnn -d reporting -c \
+  "SELECT customer_code, count(*) FROM delivery GROUP BY 1"
+docker compose exec postgres psql -U grafana_dnn -d reporting -c \
+  "SELECT dealer_code, count(*) FROM delivery WHERE dealer_code IN ('DNN-34-0012','NST-35-0004') GROUP BY 1"
+docker compose exec postgres psql -U grafana_dnn -d reporting -c "SELECT * FROM tenant_role"
+----
+
+Expect: only `DNN`; only the `DNN-34-0012` row; `permission denied for table tenant_role`.
+
+*What it means:* this is your leak query from Phase 2, and the NST row is simply
+not there. No `WHERE` clause did that; the role did.
+
+See how Postgres applies it:
+
+[source,bash]
+----
+docker compose exec postgres psql -U grafana_dnn -d reporting -c \
+  "EXPLAIN SELECT count(*) FROM delivery"
+----
+
+`InitPlan 1` computes the customer once per query, and `Index Cond: (customer_code = $0)`
+uses the existing index. RLS here costs almost nothing.
+
+== Step 3 – Recreate Grafana with the org mapping
+
+[source,bash]
+----
+docker compose up -d grafana
+docker compose exec grafana env | grep ORG_
+----
+
+== Step 4 – Log in as a dealer
+
+Private window, http://localhost:3300, `dnn-34-0012`.
+
+* You land in org *DNN*, folder *Dealers*, dashboard *Dealer overview*, with the
+  same numbers as before (44 deliveries for the last 90 days).
+* The user menu has no org switcher: DNN is the only org.
+
+Check the memberships from the admin side:
+
+[source,bash]
+----
+ID=$(curl -s -u admin:admin 'http://localhost:3300/api/users/lookup?loginOrEmail=dnn-34-0012' | jq .id)
+curl -s -u admin:admin "http://localhost:3300/api/users/$ID/orgs" | jq
+----
+
+Expect exactly one entry: `DNN`, `Viewer`.
+
+IMPORTANT: If `Main Org.` is still listed, the dealer can still reach `pg-main`
+(all rows) by switching orgs. Remove it with
+`curl -X DELETE -u admin:admin http://localhost:3300/api/orgs/1/users/$ID`
+and note it in the PR: Grafana's org sync did not remove the Phase 1 membership.
+
+== Step 5 – Try to leak again
+
+In the dealer's browser, DevTools → *Console*, run the Phase 2 snippet three ways:
+
+. With `datasource: { uid: 'pg-tenant' }` → only the `DNN-34-0012` row.
+  Remove the `WHERE` → only `DNN` totals.
+. With `uid: 'pg-main'` → an error: that datasource does not exist in org DNN.
+. With `uid: 'pg-main'` and `headers: { 'Content-Type': 'application/json', 'X-Grafana-Org-Id': '1' }`
+  → refused: the dealer is not a member of Main Org.
+
+Or from WSL (the dealer's Phase 1 local password still works):
+
+[source,bash]
+----
+DS_UID=pg-tenant ./scripts/leak-demo.sh          # only DNN
+ORG_ID=1 ./scripts/leak-demo.sh                  # refused
+----
+
+== Step 6 – Staff still see everything
+
+Log in as `ops-editor`: Main Org, *Internal - Customer overview* with both
+customers. Staff use `pg-main` / `grafana_reader`, which has its own policy.
+
+== Takeaways
+
+* The data boundary is now a Postgres role per customer, enforced by RLS. A dealer
+  can change any SQL; they cannot change which role the datasource logs in as.
+* Grafana orgs separate dashboards and datasources; RLS makes the separation real.
+  Either one alone is not enough.
+* `tenant_customer()` is `SECURITY DEFINER`: inside it `current_user` is the owner,
+  so it must use `session_user`.
+* Onboarding a customer is one script, but it also changes Grafana's config
+  (`org_mapping`) and needs a Grafana restart. Grafana's SSO settings API could
+  apply it without a restart later.
+* Still open: inside org DNN, `DNN-34-0012` can read `DNN-06-0003`'s rows. All DNN
+  dealers share `grafana_dnn`. That is the dealer wall, Phase 5.

@@ -1,0 +1,44 @@
+= ADR-0001: Customer isolation is enforced in Postgres, not in Grafana
+:status: Accepted
+
+== Context
+
+All customers share one database and the same tables (`customer_code` on every
+row). Grafana dashboards filter rows with SQL, but that SQL is built in the
+browser and sent to `/api/ds/query`, so any Grafana user who may query a
+datasource can run arbitrary SQL with that datasource's credentials. Phases 1
+and 2 demonstrated this with a Viewer reading another customer's revenue.
+
+In open-source Grafana, Team Sync and per-datasource permissions are Enterprise
+features, so Grafana alone cannot restrict which data a Viewer can query.
+
+== Decision
+
+* One Grafana org per customer; users reach it through `org_mapping` from their
+  identity-provider role (`reporting.<code>`).
+* Each customer org has its own datasource that logs in as a customer-specific
+  Postgres role (`grafana_<code>`), member of `grafana_tenant`.
+* Postgres Row-Level Security on every customer-bearing table limits members of
+  `grafana_tenant` to the rows of `tenant_customer()`, resolved from
+  `session_user` through the private `tenant_role` table.
+* Acme staff use the Main Org and `grafana_reader`, which has an explicit
+  "all rows" policy.
+
+== Consequences
+
+* A dealer's SQL can no longer cross customers, whatever it contains.
+* Onboarding a customer touches three places (DB role, Grafana org, `org_mapping`);
+  `scripts/onboard-customer.sh` does all three. `org_mapping` changes need a Grafana
+  restart.
+* Dealers of the same customer still share one DB role and can read each other's
+  rows. Dealer-level isolation needs the user's identity to reach the data layer
+  (planned: a metrics API that reads the dealer from the token).
+
+== Alternatives considered
+
+* *Folders, teams and dashboard filters only* (the original setup): hides screens,
+  not data. Rejected, see Phase 1.
+* *Separate database or schema per customer*: stronger isolation, but more
+  migration and operations work for a reporting copy of shared data. RLS gives
+  the same guarantee for reads with one schema.
+* *Grafana Enterprise data source permissions*: not available in open-source Grafana.

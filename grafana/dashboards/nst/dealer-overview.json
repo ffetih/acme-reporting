@@ -1,6 +1,6 @@
 {
   "uid": "nst-dealer-overview",
-  "title": "NST – Dealer overview",
+  "title": "NST - Dealer overview",
   "description": "What a NST Beverages dealer sees after logging in. The SQL filters on ${__user.login}.",
   "tags": [
     "as-is",

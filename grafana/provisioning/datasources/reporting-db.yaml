@@ -1,0 +1,19 @@
+# Phase 1 (as-is): ONE datasource for everybody, logging in as grafana_reader,
+# which can read every customer's rows. Hiding this page from Viewers does not
+# stop them from using it: every dashboard panel sends SQL through it.
+apiVersion: 1
+
+datasources:
+  - name: Reporting DB
+    uid: pg-main
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: grafana_reader
+    isDefault: true
+    editable: false
+    jsonData:
+      database: reporting
+      sslmode: disable
+      maxOpenConns: 10
+    secureJsonData:
+      password: $GRAFANA_READER_PASSWORD

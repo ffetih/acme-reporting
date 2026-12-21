@@ -88,7 +88,8 @@ for uid in internal dnn nst; do
 done
 
 log "Users"
-editor=$(ensure_user ops-editor   "Acme Ops"          Editor)
+# ops-editor needs no team: its Editor role is what opens the folders below.
+ensure_user ops-editor "Acme Ops" Editor >/dev/null
 dnn1=$(ensure_user   DNN-34-0012  "DNN İstanbul 12"   Viewer)
 dnn2=$(ensure_user   DNN-06-0003  "DNN Ankara 3"      Viewer)
 nst1=$(ensure_user   NST-35-0004  "NST İzmir 4"       Viewer)
